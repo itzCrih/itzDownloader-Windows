@@ -51,7 +51,10 @@ contextBridge.exposeInMainWorld('itzDownloaderAPI', {
   onEngineInstallProgress: subscribe('engine:install-progress'),
 
   // URL Inspection (metadata, formats, thumbnail, resolutions)
-  inspectUrl: (url, options) => ipcRenderer.invoke('media:inspectUrl', { url, options }),
+  // Strip Electron's "Error invoking remote method..." prefix from messages shown to the user
+  inspectUrl: (url, options) => ipcRenderer.invoke('media:inspectUrl', { url, options }).catch((e) => {
+    throw new Error(String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  }),
 
   // Jobs & Downloads
   startJob: (jobConfig) => ipcRenderer.invoke('job:start', jobConfig),

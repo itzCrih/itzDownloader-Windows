@@ -102,13 +102,14 @@ function createWindow(onReady = null) {
       }
     }
 
+    if (autoUpdater) {
+      autoUpdater.setWindow(mainWindow);
+      return;
+    }
     autoUpdater = new AutoUpdater(mainWindow);
-    // Background auto-update check on startup after 4 seconds
-    setTimeout(() => {
-      if (autoUpdater) {
-        autoUpdater.checkForUpdates(false);
-      }
-    }, 4000);
+    // Check shortly after startup, then every 4 hours while the app stays open
+    setTimeout(() => autoUpdater.checkForUpdates(false), 4000);
+    setInterval(() => autoUpdater.checkForUpdates(false), 4 * 3600 * 1000);
   });
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
@@ -249,6 +250,11 @@ if (!gotTheLock) {
 
     setupIpcHandlers();
 
+    if (process.platform === 'win32') {
+      detectPromise.then(() => engineManager.keepYtDlpFresh());
+      setInterval(() => engineManager.keepYtDlpFresh(), 6 * 3600 * 1000);
+    }
+
     // Create and load main window in parallel immediately (same ultra-fast design as itzCut!)
     createWindow(async () => {
       await detectPromise;
@@ -273,6 +279,11 @@ if (!gotTheLock) {
     });
   });
 }
+
+// An update the user postponed is applied silently when the app closes
+app.on('will-quit', () => {
+  autoUpdater?.install({ relaunch: false });
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

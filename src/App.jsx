@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { DownloadCloud, ShieldCheck, Lock, Sparkles } from 'lucide-react';
 import TitleBar from './components/TitleBar';
 import Navbar from './components/Navbar';
 import ToastContainer from './components/ToastContainer';
+import EngineSetupModal from './components/EngineSetupModal';
+import UpdateCard from './components/UpdateCard';
 import InstantTab from './tabs/InstantTab';
 import StudioTab from './tabs/StudioTab';
 import QueueTab from './tabs/QueueTab';
@@ -37,7 +38,7 @@ export default function App() {
   const [engineInstallingState, setEngineInstallingState] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [toasts, setToasts] = useState([]);
-  const [appVersion, setAppVersion] = useState('1.3.0');
+  const [appVersion, setAppVersion] = useState('1.4.0');
 
   const { settings, updateSetting, updateSettings, resetSettings } = useSettings();
   const defaultOutputDir = settings.outputDir || systemOutputDir;
@@ -383,9 +384,8 @@ export default function App() {
       bridge.onUpdateDownloadProgress((data) => {
         setUpdateState((prev) => ({ ...prev, status: 'downloading', downloadPercent: Math.round(data.percent || 0) }));
       }),
-      bridge.onUpdateDownloaded(() => {
-        setUpdateState((prev) => ({ ...prev, status: 'downloaded' }));
-        showToast('Update downloaded and verified! Check Settings to restart.', 'info');
+      bridge.onUpdateDownloaded((data) => {
+        setUpdateState((prev) => ({ ...prev, status: 'downloaded', latestVersion: data?.version || prev.latestVersion }));
       }),
     ];
 
@@ -566,27 +566,7 @@ export default function App() {
   const activeJobsCount = jobs.filter((j) => isActive(j.status)).length;
   const currentRunningJob = jobs.find((j) => isActive(j.status));
 
-  const isUpdateDownloading = updateState.status === 'downloading' || updateState.status === 'installing';
   const isEngineInstalling = !!engineInstallingState?.isInstalling;
-  const isLocked = isEngineInstalling || isUpdateDownloading;
-
-  // Lock all input while engines/updates are being written to disk
-  useEffect(() => {
-    if (!isLocked) return undefined;
-    const blockEvent = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    const types = ['keydown', 'keyup', 'keypress', 'mousedown', 'mouseup', 'click', 'contextmenu'];
-    types.forEach((t) => window.addEventListener(t, blockEvent, true));
-    window.addEventListener('wheel', blockEvent, { passive: false, capture: true });
-    return () => {
-      types.forEach((t) => window.removeEventListener(t, blockEvent, true));
-      window.removeEventListener('wheel', blockEvent, { capture: true });
-    };
-  }, [isLocked]);
-
-  const lockPercent = isUpdateDownloading ? (updateState.downloadPercent || 0) : (engineInstallingState?.percent || 15);
 
   return (
     <div className="app-container">
@@ -689,56 +669,9 @@ export default function App() {
         </footer>
       </div>
 
-      {/* Full-screen blocking overlay during engine setup or update downloads */}
-      {isLocked && (
-        <div className="engine-blocking-overlay" role="dialog" aria-modal="true">
-          <div className="engine-blocking-modal">
-            <div className="engine-blocking-glow"></div>
-            <div className="engine-blocking-logo">
-              {isUpdateDownloading ? (
-                <Sparkles size={38} className="engine-blocking-icon spin-pulse" />
-              ) : (
-                <DownloadCloud size={40} className="engine-blocking-icon spin-pulse" />
-              )}
-            </div>
+      {isEngineInstalling && <EngineSetupModal state={engineInstallingState} />}
 
-            <div className="engine-blocking-badge">
-              <ShieldCheck size={13} />
-              <span>{isUpdateDownloading ? 'Application Update' : 'Core Engine Setup'}</span>
-            </div>
-
-            <h2 className="engine-blocking-title">
-              {isUpdateDownloading
-                ? (updateState.status === 'installing' ? 'Applying Update...' : `Downloading Update v${updateState.latestVersion || ''}...`)
-                : (engineInstallingState?.title || 'Configuring Media Engines')}
-            </h2>
-            <p className="engine-blocking-desc">
-              {isUpdateDownloading
-                ? 'Please wait while the update is downloaded and verified. Interactions are locked to prevent corruption.'
-                : (engineInstallingState?.detail || 'Preparing yt-dlp & FFmpeg binaries. Interactions are locked to prevent corruption.')}
-            </p>
-
-            <div className="engine-blocking-progress-wrap">
-              <div className="engine-blocking-track">
-                <div className="engine-blocking-fill" style={{ width: `${Math.max(8, Math.min(100, lockPercent || 15))}%` }} />
-              </div>
-              <div className="engine-blocking-stats">
-                <span>{lockPercent}%</span>
-                <span>
-                  {isUpdateDownloading
-                    ? (updateState.status === 'installing' ? 'Finalizing Setup...' : 'Downloading Assets')
-                    : (engineInstallingState?.engine ? `Engine: ${engineInstallingState.engine.toUpperCase()}` : 'Verifying local dependencies')}
-                </span>
-              </div>
-            </div>
-
-            <div className="engine-blocking-lock-banner">
-              <Lock size={12} />
-              <span>Interactions temporarily locked until the process completes</span>
-            </div>
-          </div>
-        </div>
-      )}
+      <UpdateCard updateState={updateState} busy={activeJobsCount > 0} onInstall={handleInstallUpdate} />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

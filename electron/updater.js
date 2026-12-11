@@ -2,6 +2,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { app } = require('electron');
 
@@ -26,6 +27,10 @@ class AutoUpdater {
     this.isDownloading = false;
     this.updateInfo = null;
     this.downloadedFilePath = null;
+    this.isReady = false;
+    this.isInstalling = false;
+    // Set by electron-builder when running the portable edition
+    this.portablePath = process.env.PORTABLE_EXECUTABLE_FILE || null;
   }
 
   setWindow(win) {
@@ -56,6 +61,11 @@ class AutoUpdater {
 
   async checkForUpdates(manual = false) {
     if (this.isChecking) return { status: 'checking' };
+    if (this.isDownloading) return { status: 'downloading' };
+    if (this.isReady) {
+      this.send('update:downloaded', { version: this.updateInfo.version });
+      return { status: 'downloaded', updateInfo: this.updateInfo };
+    }
     this.isChecking = true;
     this.send('update:status', { status: 'checking', manual });
 
@@ -71,10 +81,10 @@ class AutoUpdater {
       const hasUpdate = this.isNewerVersion(release.tag_name, this.currentVersion);
 
       if (hasUpdate) {
-        // Find installer or portable asset
+        // The portable edition updates itself with the portable exe, installs use the setup
         const assets = release.assets || [];
-        const setupAsset = assets.find((a) => a.name.endsWith('.exe') && a.name.toLowerCase().includes('setup'))
-          || assets.find((a) => a.name.endsWith('.exe'));
+        const kind = this.portablePath ? 'portable' : 'setup';
+        const setupAsset = assets.find((a) => a.name.endsWith('.exe') && a.name.toLowerCase().includes(kind));
 
         const downloadUrl = setupAsset ? setupAsset.browser_download_url : release.html_url;
 
@@ -84,6 +94,7 @@ class AutoUpdater {
           downloadUrl,
           assetName: setupAsset ? setupAsset.name : null,
           assetSize: setupAsset ? setupAsset.size : 0,
+          assetDigest: setupAsset?.digest || null,
           releaseUrl: release.html_url,
         };
 
@@ -93,10 +104,8 @@ class AutoUpdater {
           manual,
         });
 
-        // Automatically start download if installer asset found
-        if (setupAsset && downloadUrl && !app.isPackaged) {
-          // in dev just report available
-        } else if (setupAsset && downloadUrl) {
+        // Download right away (never in development)
+        if (setupAsset && app.isPackaged) {
           this.downloadUpdate(downloadUrl);
         }
 
@@ -192,7 +201,18 @@ class AutoUpdater {
         throw new Error('Downloaded installer is incomplete or corrupted.');
       }
 
+      const [algorithm, expectedHash] = (this.updateInfo.assetDigest || '').split(':');
+      if (algorithm === 'sha256' && expectedHash) {
+        const hash = crypto.createHash('sha256');
+        for await (const chunk of fs.createReadStream(targetPath)) hash.update(chunk);
+        if (hash.digest('hex') !== expectedHash.toLowerCase()) {
+          await fs.promises.unlink(targetPath).catch(() => {});
+          throw new Error('Downloaded installer failed the integrity check.');
+        }
+      }
+
       this.isDownloading = false;
+      this.isReady = true;
       this.send('update:downloaded', {
         filePath: targetPath,
         version: this.updateInfo.version,
@@ -264,27 +284,56 @@ class AutoUpdater {
     });
   }
 
-  quitAndInstall() {
-    if (!this.downloadedFilePath || !fs.existsSync(this.downloadedFilePath)) {
+  /** Starts the silent installation. The app must quit right after. */
+  install({ relaunch }) {
+    if (!this.isReady || this.isInstalling || !fs.existsSync(this.downloadedFilePath)) {
       return false;
     }
 
     try {
-      this.send('update:status', { status: 'installing' });
-      spawn(this.downloadedFilePath, ['/S'], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: false,
-      }).unref();
-
-      setTimeout(() => {
-        app.quit();
-      }, 500);
-
+      if (this.portablePath) {
+        this._replacePortable(relaunch);
+      } else {
+        const args = ['--updated', '/S'];
+        if (relaunch) args.push('--force-run');
+        spawn(this.downloadedFilePath, args, { detached: true, stdio: 'ignore' }).unref();
+      }
+      this.isInstalling = true;
       return true;
     } catch (e) {
       return false;
     }
+  }
+
+  /** A running exe can't be overwritten: a hidden helper does it once we've exited */
+  _replacePortable(relaunch) {
+    const script = [
+      'for ($i = 0; $i -lt 60; $i++) {',
+      '  try { Copy-Item -LiteralPath $env:ITZ_NEW -Destination $env:ITZ_TARGET -Force -ErrorAction Stop; break }',
+      '  catch { Start-Sleep -Seconds 1 }',
+      '}',
+      "if ($env:ITZ_RELAUNCH -eq '1') { Start-Process -FilePath $env:ITZ_TARGET }",
+      'Remove-Item -LiteralPath $env:ITZ_NEW -Force -ErrorAction SilentlyContinue',
+    ].join('\n');
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    // Launched through "start" so the helper survives the app exiting
+    spawn('cmd.exe', ['/c', 'start', '""', '/min', 'powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
+      env: {
+        ...process.env,
+        ITZ_NEW: this.downloadedFilePath,
+        ITZ_TARGET: this.portablePath,
+        ITZ_RELAUNCH: relaunch ? '1' : '0',
+      },
+      stdio: 'ignore',
+      windowsHide: true,
+    }).unref();
+  }
+
+  quitAndInstall() {
+    this.send('update:status', { status: 'installing' });
+    if (!this.install({ relaunch: true })) return false;
+    setTimeout(() => app.quit(), 800);
+    return true;
   }
 }
 

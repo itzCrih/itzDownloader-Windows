@@ -1,4 +1,4 @@
-const { spawn, execSync } = require('child_process');
+const { spawn, execSync, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -160,15 +160,17 @@ class EngineManager {
         this.status.ytDlpAvailable = true;
       } else {
         try {
+          // A freshly downloaded exe can take a while on its first run (antivirus scan)
           const out = execSync(`"${this.ytDlpPath}" --version`, {
             encoding: 'utf8',
-            timeout: 3000,
+            timeout: 20000,
             windowsHide: true,
           }).trim();
           this.status.ytDlpVersion = out.split(/\r?\n/)[0];
           this.status.ytDlpAvailable = true;
         } catch (e) {
           this.status.ytDlpAvailable = false;
+          this.status.ytDlpVersion = null; // never cache a stale version for a new binary
         }
       }
     } else {
@@ -449,6 +451,44 @@ class EngineManager {
         resolve(res);
       });
     });
+  }
+
+  /**
+   * YouTube changes often and an old yt-dlp stops working, so the app keeps its
+   * own copy and updates it silently (at most twice a day).
+   */
+  keepYtDlpFresh() {
+    if (this._refreshing) return this._refreshing;
+    this._refreshing = this._refreshYtDlp()
+      .catch((err) => console.error('[Engine] yt-dlp auto-update failed:', err.message))
+      .finally(() => { this._refreshing = null; });
+    return this._refreshing;
+  }
+
+  /** Wait for a running update, but never hold the user up for more than 45s */
+  whenYtDlpFresh() {
+    if (!this._refreshing) return Promise.resolve();
+    return Promise.race([this._refreshing, new Promise((res) => setTimeout(res, 45000).unref?.())]);
+  }
+
+  async _refreshYtDlp() {
+    this.ensureBinDir();
+    const local = path.join(this.binDir, 'yt-dlp.exe');
+    const stampFile = path.join(this.appDataPath, 'ytdlp-update.json');
+    const hasLocal = fs.existsSync(local);
+    let checkedAt = 0;
+    try { checkedAt = JSON.parse(fs.readFileSync(stampFile, 'utf8')).checkedAt || 0; } catch (e) {}
+    if (hasLocal && Date.now() - checkedAt < 12 * 3600 * 1000) return;
+
+    if (hasLocal) {
+      await new Promise((resolve, reject) => {
+        execFile(local, ['-U'], { windowsHide: true, timeout: 180000 }, (err) => (err ? reject(err) : resolve()));
+      });
+      await this.detect();
+    } else {
+      await this.downloadYtDlp();
+    }
+    fs.writeFileSync(stampFile, JSON.stringify({ checkedAt: Date.now() }));
   }
 
   /**

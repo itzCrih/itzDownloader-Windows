@@ -5,6 +5,25 @@ const fs = require('fs');
 const https = require('https');
 const http = require('http');
 
+// YouTube needs a JavaScript runtime to be decoded. The app ships one (Electron's
+// own Node), so users don't have to install anything.
+const JS_RUNTIME_ARGS = process.versions.electron
+  ? ['--no-js-runtimes', '--js-runtimes', `node:${process.execPath}`]
+  : ['--js-runtimes', 'node'];
+const ytDlpSpawnOptions = () => ({ windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+
+// Browsers tried, in order, when a video requires a signed-in account.
+// Firefox first: Chromium browsers lock and encrypt their cookies.
+const LOGIN_BROWSERS = ['firefox', 'brave', 'chrome', 'edge'];
+
+function isAgeRestrictedError(text = '') {
+  return /confirm your age|age[- ]restricted|age[- ]verification/i.test(text);
+}
+
+function needsLogin(text = '') {
+  return isAgeRestrictedError(text) || /sign in to confirm|not a bot/i.test(text);
+}
+
 const WHITELIST_DOMAINS = [
   // YouTube
   'youtube.com', 'youtu.be', 'm.youtube.com', 'music.youtube.com',
@@ -261,14 +280,14 @@ function formatYtDlpError(errText = '') {
   if ((e.includes('could not copy') && e.includes('cookie')) || (e.includes('permission denied') && e.includes('cookie')) || e.includes('lockprofilecookiedatabase')) {
     return 'Browser cookie database is locked because the browser is currently running. Close the browser or select "None" under Settings > Browser Cookies.';
   }
+  if (isAgeRestrictedError(e)) {
+    return 'This video is age-restricted. Sign in to YouTube in Firefox with an age-verified account, then try again.';
+  }
   if (e.includes('sign in to confirm') || e.includes('not a bot') || e.includes('confirm you')) {
     return 'YouTube Bot Verification Check encountered. Please select your browser (Brave, Firefox, Chrome) under Settings > Browser Cookies, or use a network proxy.';
   }
   if (e.includes('unable to recognize tab page') || e.includes('the playlist does not exist') || e.includes('playlist does not exist')) {
     return 'The requested YouTube playlist was not found or is private. Please verify the URL.';
-  }
-  if (e.includes('sign in to confirm your age')) {
-    return 'Age-restricted content detected. Select your browser in Cookies (under Advanced or Settings) to download seamlessly.';
   }
   if (e.includes('requiring login for access to this content') || e.includes('tiktok is requiring login')) {
     return 'TikTok requires authentication or was temporarily blocked. The built-in direct TikWM engine will download this without watermark.';
@@ -392,7 +411,7 @@ class YouTubeAntiBlockManager {
       '--retries', retryValue,
       '--fragment-retries', retryValue,
       '--retry-sleep', '429:5',
-      '--js-runtimes', 'node',
+      ...JS_RUNTIME_ARGS,
     ];
 
     if (isFrequent) {
@@ -630,6 +649,7 @@ class Downloader {
   }
 
   async _executeInspectUrl(cleanUrl, options = {}, isRetry = false) {
+    await this.engineManager.whenYtDlpFresh();
     if (!this.engineManager.ytDlpPath) {
       await this.engineManager.detect();
     }
@@ -684,7 +704,7 @@ class Downloader {
     args.push(cleanUrl);
 
     return new Promise((resolve, reject) => {
-      const proc = spawn(this.engineManager.ytDlpPath, args, { windowsHide: true });
+      const proc = spawn(this.engineManager.ytDlpPath, args, ytDlpSpawnOptions());
       let stdout = '';
       let stderr = '';
 
@@ -705,10 +725,9 @@ class Downloader {
             } catch (cleanErr) {}
           }
 
-          const isBotCheck = isYoutube && (lowerErr.includes('sign in to confirm') || lowerErr.includes('not a bot') || lowerErr.includes('bot'));
-
-          if (isBotCheck && !isRetry) {
-            const fallbackBrowsers = ['firefox', 'brave', 'chrome', 'edge'].filter((b) => b !== activeBrowser);
+          if (isYoutube && needsLogin(lowerErr) && !isRetry) {
+            const cached = this.youtubeAntiBlock.getWorkingBrowser();
+            const fallbackBrowsers = [...new Set([cached, ...LOGIN_BROWSERS])].filter((b) => b && b !== activeBrowser);
             for (const fb of fallbackBrowsers) {
               try {
                 const rescueResult = await this._executeInspectUrl(cleanUrl, { ...options, cookiesBrowser: fb }, true);
@@ -1528,7 +1547,7 @@ class Downloader {
     if (onLog) onLog(`[yt-dlp] Starting execution with args: ${sanitizedLogArgs.join(' ')} ...`);
 
     return new Promise((resolve, reject) => {
-      const proc = spawn(this.engineManager.ytDlpPath, args, { windowsHide: true });
+      const proc = spawn(this.engineManager.ytDlpPath, args, ytDlpSpawnOptions());
       let finalFilePath = null;
 
       this.activeJobs.set(jobId, { proc, config: jobConfig, outputDir: resolvedOutputDir });
@@ -1565,6 +1584,10 @@ class Downloader {
             const destMatch = line.match(/Destination:\s*(.+)$/i);
             if (destMatch && destMatch[1]) {
               finalFilePath = destMatch[1].trim();
+            }
+            const existingMatch = line.match(/\[download\]\s+(.+) has already been downloaded/);
+            if (existingMatch) {
+              finalFilePath = existingMatch[1].trim();
             }
           }
 
@@ -1637,7 +1660,7 @@ class Downloader {
             try {
               const files = fs.readdirSync(resolvedOutputDir).map((f) => path.join(resolvedOutputDir, f));
               files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-              const validFile = files.find((f) => !f.endsWith('.part') && !f.endsWith('.ytdl'));
+              const validFile = files.find((f) => !f.endsWith('.part') && !f.endsWith('.ytdl') && fs.statSync(f).isFile());
               if (validFile) finalFilePath = validFile;
             } catch (e) {}
           }
@@ -1690,27 +1713,28 @@ class Downloader {
             return this.startDownload(retryConfig, onProgress, onLog).then(resolve).catch(reject);
           }
 
-          const isBotChallenge = isYoutube && (lowerErr.includes('sign in to confirm') || lowerErr.includes('not a bot') || lowerErr.includes('bot'));
-          if (isBotChallenge && !jobConfig._botRetried) {
-            const workingBrowser = await this.youtubeAntiBlock.findWorkingBrowser();
-            if (workingBrowser) {
-              if (onLog) {
-                onLog(`[YouTube Shield] Bot challenge detected. Automatically rescuing download using ${workingBrowser} session...`);
-              }
-              this.youtubeAntiBlock.setWorkingBrowser(workingBrowser);
+          // Sign-in required: try each browser's YouTube session in turn
+          const tried = jobConfig._triedBrowsers || [];
+          if (isYoutube && (needsLogin(lowerErr) || tried.length > 0)) {
+            const cached = this.youtubeAntiBlock.getWorkingBrowser();
+            const nextBrowser = [...new Set([cached, ...LOGIN_BROWSERS])].find((b) => b && !tried.includes(b));
+            if (nextBrowser) {
+              if (onLog) onLog(`[YouTube Shield] Sign-in required. Retrying with your ${nextBrowser} session...`);
               const retryConfig = {
                 ...jobConfig,
-                _botRetried: true,
-                cookiesBrowser: workingBrowser,
+                _triedBrowsers: [...tried, nextBrowser],
+                _loginError: jobConfig._loginError || accumulatedStderr,
+                _cookieLockRetried: true,
+                cookiesBrowser: nextBrowser,
                 customOptions: {
                   ...(jobConfig.customOptions || {}),
-                  cookiesBrowser: workingBrowser,
+                  cookiesBrowser: nextBrowser,
                 },
               };
               return this.startDownload(retryConfig, onProgress, onLog).then(resolve).catch(reject);
             }
           }
-          const userFriendly = formatYtDlpError(accumulatedStderr);
+          const userFriendly = formatYtDlpError(jobConfig._loginError || accumulatedStderr);
           reject(new Error(userFriendly));
         }
       });

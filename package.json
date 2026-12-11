@@ -1,6 +1,6 @@
 {
   "name": "itzdownloader-desktop",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "itzDownloader Desktop — Ultra-Fast, 100% Local Video & Audio Suite for Windows",
   "productName": "itzDownloader Desktop",
   "main": "electron/main.js",
@@ -42,7 +42,11 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "itzDownloader Desktop",
-      "differentialPackage": false
+      "differentialPackage": false,
+      "artifactName": "itzDownloader-Desktop-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "itzDownloader-Desktop-${version}-Portable.${ext}"
     }
   },
   "keywords": [
@@ -67,7 +71,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
-    "electron": "^34.3.0",
+    "electron": "^37.10.3",
     "electron-builder": "^25.1.8",
     "lucide-react": "^1.16.0",
     "react": "^18.3.1",
