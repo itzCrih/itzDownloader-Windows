@@ -1,7 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Notification, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
 const EngineManager = require('./engine-manager');
 const Downloader = require('./downloader');
 const AutoUpdater = require('./updater');
@@ -17,10 +16,10 @@ let engineManager = null;
 let downloader = null;
 let autoUpdater = null;
 
-function createSplashWindow() {
-  const iconPath = path.join(__dirname, '../public/icon.ico');
-  const pngIconPath = path.join(__dirname, '../public/logo.png');
+// public/ is copied into dist/ by Vite and only dist/ is packaged
+const findAsset = (name) => ['../dist', '../public'].map((dir) => path.join(__dirname, dir, name)).find((p) => fs.existsSync(p));
 
+function createSplashWindow() {
   splashWindow = new BrowserWindow({
     width: 440,
     height: 280,
@@ -33,7 +32,7 @@ function createSplashWindow() {
     skipTaskbar: true,
     focusable: false, // Prevents splash from capturing focus or mouse events
     backgroundColor: '#07090e',
-    icon: fs.existsSync(iconPath) ? iconPath : fs.existsSync(pngIconPath) ? pngIconPath : undefined,
+    icon: findAsset('icon.ico'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -53,16 +52,13 @@ function createSplashWindow() {
 }
 
 function createWindow(onReady = null) {
-  const iconPath = path.join(__dirname, '../public/icon.ico');
-  const pngIconPath = path.join(__dirname, '../public/logo.png');
-
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 820,
     minWidth: 920,
     minHeight: 600,
     frame: false,
-    icon: fs.existsSync(iconPath) ? iconPath : fs.existsSync(pngIconPath) ? pngIconPath : undefined,
+    icon: findAsset('icon.ico'),
     backgroundColor: '#07090e',
     show: false,
     webPreferences: {
@@ -87,6 +83,10 @@ function createWindow(onReady = null) {
       if (isSafeExternalUrl(targetUrl)) shell.openExternal(targetUrl);
     }
   });
+
+  const sendMaximized = () => sendToRenderer('window:maximized', mainWindow?.isMaximized() ?? false);
+  mainWindow.on('maximize', sendMaximized);
+  mainWindow.on('unmaximize', sendMaximized);
 
   mainWindow.once('ready-to-show', () => {
     if (onReady) {
@@ -149,8 +149,8 @@ function applyContentSecurityPolicy() {
   const csp = [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
     "img-src 'self' data: blob: https: http:",
     "connect-src 'self'",
     "object-src 'none'",
@@ -255,11 +255,11 @@ if (!gotTheLock) {
       setInterval(() => engineManager.keepYtDlpFresh(), 6 * 3600 * 1000);
     }
 
-    // Create and load main window in parallel immediately (same ultra-fast design as itzCut!)
+    // Create and load main window in parallel immediately
     createWindow(async () => {
       await detectPromise;
       const elapsed = Date.now() - splashStartTime;
-      const minSplashDuration = 1800; // Exact same 1.8s polished branding as itzCut Desktop
+      const minSplashDuration = 1800;
       const remainingDelay = Math.max(0, minSplashDuration - elapsed);
 
       setTimeout(() => {
@@ -279,6 +279,17 @@ if (!gotTheLock) {
     });
   });
 }
+
+// Stop running downloads (and clean up their partial files) before quitting
+let isShutdownDone = false;
+app.on('before-quit', (event) => {
+  if (isShutdownDone || !downloader?.activeJobs.size) return;
+  event.preventDefault();
+  downloader.shutdown().finally(() => {
+    isShutdownDone = true;
+    app.quit();
+  });
+});
 
 // An update the user postponed is applied silently when the app closes
 app.on('will-quit', () => {
@@ -376,11 +387,10 @@ function setupIpcHandlers() {
   ipcMain.handle('app:notify', (event, payload = {}) => {
     try {
       if (!Notification.isSupported()) return false;
-      const iconPath = path.join(__dirname, '../public/logo.png');
       const notification = new Notification({
         title: String(payload.title || 'itzDownloader').slice(0, 120),
         body: String(payload.body || '').slice(0, 300),
-        icon: fs.existsSync(iconPath) ? iconPath : undefined,
+        icon: findAsset('logo.png'),
         silent: true,
       });
       notification.on('click', () => {

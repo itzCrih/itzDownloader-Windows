@@ -188,10 +188,10 @@ export default function SettingsTab({
   const handleUpdateYtDlpClick = async () => {
     setIsUpdatingYtDlp(true);
     try {
-      await onUpdateYtDlp();
-      onShowToast('yt-dlp updated to the latest release!', 'success');
+      const version = await onUpdateYtDlp();
+      onShowToast(`yt-dlp is up to date (${version}).`, 'success');
     } catch (e) {
-      onShowToast(`yt-dlp update: ${e.message}`, 'info');
+      onShowToast(`yt-dlp update failed: ${e.message}`, 'error');
     } finally {
       setIsUpdatingYtDlp(false);
     }
@@ -270,7 +270,7 @@ export default function SettingsTab({
             </div>
             <div className="engine-meta-text">
               {engineStatus?.ytDlpAvailable
-                ? <span>Source: {engineStatus.ytDlpSource === 'local' ? 'Local app data' : engineStatus.ytDlpSource || 'System PATH'}</span>
+                ? <span>Source: {engineStatus.ytDlpSource === 'local' ? 'Local app data' : engineStatus.ytDlpSource === 'itzCut' ? 'itzCut Desktop' : 'System'}</span>
                 : <span>Required for YouTube, TikTok, Spotify and every other platform.</span>}
             </div>
             <div className="engine-actions-row">

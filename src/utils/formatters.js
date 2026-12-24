@@ -19,13 +19,6 @@ export function formatDuration(seconds) {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function formatNumber(num) {
-  if (!num || isNaN(num)) return '0';
-  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-  return num.toString();
-}
-
 export function isVideoJobOrPreset(preset, customOptions, platform, mediaInfo) {
   if (customOptions?.mediaType) {
     return customOptions.mediaType === 'video';
@@ -57,3 +50,27 @@ export function getItemUnit(preset, customOptions, { plural = true, capitalize =
   }
 }
 
+
+const PRESET_LABELS = {
+  best_video: 'Best MP4',
+  tiktok_clean: 'No watermark',
+  '4k': '4K',
+  '1080p': '1080p',
+  '720p': '720p',
+  mp3_320: 'MP3 320k',
+  flac: 'FLAC',
+  wav: 'WAV',
+  aac: 'M4A',
+};
+
+/** Short human label for the quality a job was started with. */
+export function getPresetLabel(preset, options) {
+  if (preset !== 'custom' || !options) return PRESET_LABELS[preset] || preset;
+  if (options.mediaType === 'audio') {
+    const format = (options.audioFormat || 'mp3').toUpperCase();
+    return options.audioFormat === 'mp3' ? `${format} ${options.audioBitrate}` : format;
+  }
+  const { resolution, customResolution } = options;
+  const quality = resolution === 'custom' ? customResolution : resolution === 'best' ? 'Best' : `${resolution}p`;
+  return `${quality} ${(options.format || 'mp4').toUpperCase()}`;
+}

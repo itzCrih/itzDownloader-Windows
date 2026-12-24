@@ -6,21 +6,17 @@ export default function TitleBar({ currentJobTitle, onResetApp }) {
   const [isMax, setIsMax] = useState(false);
 
   useEffect(() => {
-    if (window.itzDownloaderAPI) {
-      window.itzDownloaderAPI.isMaximized().then(setIsMax);
-    }
+    if (!window.itzDownloaderAPI) return undefined;
+    window.itzDownloaderAPI.isMaximized().then(setIsMax);
+    return window.itzDownloaderAPI.onMaximizedChange(setIsMax);
   }, []);
 
   const handleMinimize = () => {
     if (window.itzDownloaderAPI) window.itzDownloaderAPI.minimizeWindow();
   };
 
-  const handleMaximize = async () => {
-    if (window.itzDownloaderAPI) {
-      window.itzDownloaderAPI.maximizeWindow();
-      const maximized = await window.itzDownloaderAPI.isMaximized();
-      setIsMax(maximized);
-    }
+  const handleMaximize = () => {
+    if (window.itzDownloaderAPI) window.itzDownloaderAPI.maximizeWindow();
   };
 
   const handleClose = () => {
@@ -34,7 +30,7 @@ export default function TitleBar({ currentJobTitle, onResetApp }) {
           className="titlebar-brand"
           onClick={onResetApp}
           style={{ cursor: 'pointer' }}
-          title="Reset application & return to Home"
+          title="Go to Download"
         >
           <img
             src={logoImg}

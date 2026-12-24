@@ -1,10 +1,12 @@
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { app } = require('electron');
+const { downloadToFile, fetchText } = require('./lib/http');
+
+const LATEST_RELEASE_URL = 'https://api.github.com/repos/itzCrih/itzDownloader-Windows/releases/latest';
 
 // Updates are only ever fetched over HTTPS from GitHub-owned hosts.
 const TRUSTED_UPDATE_HOSTS = ['github.com', 'api.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'];
@@ -73,7 +75,7 @@ class AutoUpdater {
       const release = await this.fetchLatestRelease();
       this.isChecking = false;
 
-      if (!release || !release.tag_name) {
+      if (!release?.tag_name) {
         this.send('update:status', { status: 'up-to-date', currentVersion: this.currentVersion, manual });
         return { status: 'up-to-date', currentVersion: this.currentVersion };
       }
@@ -84,17 +86,17 @@ class AutoUpdater {
         // The portable edition updates itself with the portable exe, installs use the setup
         const assets = release.assets || [];
         const kind = this.portablePath ? 'portable' : 'setup';
-        const setupAsset = assets.find((a) => a.name.endsWith('.exe') && a.name.toLowerCase().includes(kind));
+        const asset = assets.find((a) => a.name.endsWith('.exe') && a.name.toLowerCase().includes(kind));
 
-        const downloadUrl = setupAsset ? setupAsset.browser_download_url : release.html_url;
+        const downloadUrl = asset ? asset.browser_download_url : release.html_url;
 
         this.updateInfo = {
           version: release.tag_name.replace(/^v/i, ''),
           releaseNotes: release.body || 'New features and improvements.',
           downloadUrl,
-          assetName: setupAsset ? setupAsset.name : null,
-          assetSize: setupAsset ? setupAsset.size : 0,
-          assetDigest: setupAsset?.digest || null,
+          assetName: asset ? asset.name : null,
+          assetSize: asset ? asset.size : 0,
+          assetDigest: asset?.digest || null,
           releaseUrl: release.html_url,
         };
 
@@ -105,7 +107,7 @@ class AutoUpdater {
         });
 
         // Download right away (never in development)
-        if (setupAsset && app.isPackaged) {
+        if (asset && app.isPackaged) {
           this.downloadUpdate(downloadUrl);
         }
 
@@ -126,56 +128,10 @@ class AutoUpdater {
     }
   }
 
-  fetchLatestRelease() {
-    return new Promise((resolve, reject) => {
-      const options = {
-        hostname: 'api.github.com',
-        path: '/repos/itzCrih/itzDownloader-Windows/releases/latest',
-        headers: {
-          'User-Agent': 'itzDownloader-Desktop',
-          Accept: 'application/vnd.github.v3+json',
-        },
-      };
-
-      const req = https.get(options, (res) => {
-        if (res.statusCode === 404) {
-          return resolve(null);
-        }
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          if (!isTrustedUpdateUrl(res.headers.location)) {
-            return reject(new Error('Untrusted update redirect.'));
-          }
-          return https.get(res.headers.location, { headers: options.headers }, (redirRes) => {
-            let data = '';
-            redirRes.on('data', (c) => (data += c));
-            redirRes.on('end', () => {
-              try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
-            });
-          }).on('error', reject);
-        }
-
-        if (res.statusCode !== 200) {
-          return reject(new Error(`GitHub API returned status ${res.statusCode}`));
-        }
-
-        let body = '';
-        res.on('data', (chunk) => (body += chunk));
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(body));
-          } catch (e) {
-            reject(new Error('Failed to parse release payload'));
-          }
-        });
-      });
-
-      req.on('error', reject);
-      req.setTimeout(8000, () => {
-        req.destroy();
-        reject(new Error('Update check request timed out'));
-      });
-    });
+  async fetchLatestRelease() {
+    return JSON.parse(await fetchText(LATEST_RELEASE_URL, {
+      headers: { 'User-Agent': 'itzDownloader-Desktop', Accept: 'application/vnd.github+json' },
+    }));
   }
 
   async downloadUpdate(downloadUrl) {
@@ -189,8 +145,15 @@ class AutoUpdater {
     this.downloadedFilePath = targetPath;
 
     try {
-      await this.downloadFile(downloadUrl, targetPath, (progress) => {
-        this.send('update:download-progress', progress);
+      let lastPercent = -1;
+      await downloadToFile(downloadUrl, targetPath, {
+        isAllowed: isTrustedUpdateUrl,
+        onProgress: ({ receivedBytes, totalBytes }) => {
+          const percent = totalBytes ? Math.round((receivedBytes / totalBytes) * 100) : 0;
+          if (percent === lastPercent) return;
+          lastPercent = percent;
+          this.send('update:download-progress', { percent });
+        },
       });
 
       // Integrity check: the installer must match the size GitHub reports for the asset
@@ -221,67 +184,6 @@ class AutoUpdater {
       this.isDownloading = false;
       this.send('update:status', { status: 'error', error: `Download failed: ${err.message}` });
     }
-  }
-
-  downloadFile(url, dest, onProgress, redirectCount = 0) {
-    if (redirectCount > 6) {
-      return Promise.reject(new Error('Too many redirects while downloading update.'));
-    }
-
-    if (!isTrustedUpdateUrl(url)) {
-      return Promise.reject(new Error('Refusing to download update from an untrusted host.'));
-    }
-
-    return new Promise((resolve, reject) => {
-      const req = https.get(url, { headers: { 'User-Agent': 'itzDownloader-Desktop' } }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          const nextUrl = new URL(res.headers.location, url).toString();
-          return resolve(this.downloadFile(nextUrl, dest, onProgress, redirectCount + 1));
-        }
-
-        if (res.statusCode !== 200) {
-          res.resume();
-          return reject(new Error(`Failed to download update: HTTP ${res.statusCode}`));
-        }
-
-        const totalBytes = parseInt(res.headers['content-length'] || 0, 10);
-        let receivedBytes = 0;
-        const file = fs.createWriteStream(dest);
-
-        res.on('data', (chunk) => {
-          receivedBytes += chunk.length;
-          if (totalBytes > 0 && onProgress) {
-            const percent = Math.min(100, Math.round((receivedBytes / totalBytes) * 100));
-            onProgress({
-              percent,
-              receivedBytes,
-              totalBytes,
-            });
-          }
-        });
-
-        res.pipe(file);
-
-        file.on('finish', () => {
-          file.close();
-          resolve();
-        });
-
-        file.on('error', (err) => {
-          fs.unlink(dest, () => {});
-          reject(err);
-        });
-      });
-
-      req.on('error', (err) => {
-        fs.unlink(dest, () => {});
-        reject(err);
-      });
-      req.setTimeout(30000, () => {
-        req.destroy(new Error('Update download timed out.'));
-      });
-    });
   }
 
   /** Starts the silent installation. The app must quit right after. */
@@ -330,8 +232,14 @@ class AutoUpdater {
   }
 
   quitAndInstall() {
+    if (!this.isReady) return false;
     this.send('update:status', { status: 'installing' });
-    if (!this.install({ relaunch: true })) return false;
+    if (!this.install({ relaunch: true })) {
+      // Start over from a fresh download at the next check
+      this.isReady = false;
+      this.send('update:status', { status: 'error', error: 'The update could not be started.', manual: true });
+      return false;
+    }
     setTimeout(() => app.quit(), 800);
     return true;
   }

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 /**
  * Subscribe helper: returns an unsubscribe function so React effects can clean up.
@@ -12,21 +12,12 @@ function subscribe(channel) {
 }
 
 contextBridge.exposeInMainWorld('itzDownloaderAPI', {
-  // Safe dropped file path resolver for modern Electron
-  getPathForFile: (file) => {
-    try {
-      if (webUtils && typeof webUtils.getPathForFile === 'function') {
-        return webUtils.getPathForFile(file);
-      }
-    } catch (e) {}
-    return '';
-  },
-
   // Window controls
   minimizeWindow: () => ipcRenderer.send('window:minimize'),
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
   closeWindow: () => ipcRenderer.send('window:close'),
   isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onMaximizedChange: subscribe('window:maximized'),
 
   // Dialogs & Shell
   selectFolderDialog: () => ipcRenderer.invoke('dialog:selectFolder'),

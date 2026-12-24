@@ -10,18 +10,17 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
-  Terminal,
   Film,
   Music,
   DownloadCloud,
-  Copy,
-  Check,
   ListMusic,
   Clock,
-  ExternalLink
 } from 'lucide-react';
-import { Collapsible } from '../components/ui/Collapsible';
-import { formatBytes, formatDuration, getItemUnit } from '../utils/formatters';
+import LogPanel from '../components/LogPanel';
+import { formatBytes, formatDuration, getItemUnit, getPresetLabel, isVideoJobOrPreset } from '../utils/formatters';
+
+// "processing" is the short gap between a finished stream and the next step
+const ACTIVE = new Set(['downloading', 'processing', 'converting']);
 
 export default function QueueTab({
   jobs = [],
@@ -31,42 +30,13 @@ export default function QueueTab({
   onShowToast,
   onNavigateToInstant,
 }) {
-  const [expandedLogs, setExpandedLogs] = useState({});
   const [expandedPlaylists, setExpandedPlaylists] = useState({});
-  const [copiedLogs, setCopiedLogs] = useState({});
-
-  const toggleLogs = (jobId) => {
-    setExpandedLogs((prev) => ({
-      ...prev,
-      [jobId]: !prev[jobId],
-    }));
-  };
 
   const togglePlaylist = (jobId) => {
     setExpandedPlaylists((prev) => ({
       ...prev,
       [jobId]: prev[jobId] === undefined ? false : !prev[jobId],
     }));
-  };
-
-  const handleCopyLogs = (jobId, logs = []) => {
-    if (!logs || logs.length === 0) {
-      onShowToast('No logs to copy.', 'info');
-      return;
-    }
-    const text = logs.join('\n');
-    if (window.itzDownloaderAPI?.writeClipboard) {
-      window.itzDownloaderAPI.writeClipboard(text);
-    } else if (navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-    }
-
-    setCopiedLogs((prev) => ({ ...prev, [jobId]: true }));
-    onShowToast(`Copied ${logs.length} lines of engine log to clipboard!`, 'success');
-
-    setTimeout(() => {
-      setCopiedLogs((prev) => ({ ...prev, [jobId]: false }));
-    }, 2200);
   };
 
   const handleOpenFile = async (outputPath) => {
@@ -84,7 +54,7 @@ export default function QueueTab({
     }
   };
 
-  const activeJobs = jobs.filter((j) => j.status === 'downloading' || j.status === 'converting');
+  const activeJobs = jobs.filter((j) => ACTIVE.has(j.status));
   const finishedJobs = jobs.filter((j) => j.status === 'completed' || j.status === 'error' || j.status === 'canceled');
 
   return (
@@ -100,7 +70,7 @@ export default function QueueTab({
             <p className="queue-subtitle">
               {activeJobs.length > 0
                 ? `${activeJobs.length} active task${activeJobs.length > 1 ? 's' : ''} in progress`
-                : 'All tasks completed'}
+                : jobs.length > 0 ? 'No active downloads' : 'Downloads you start will appear here'}
             </p>
           </div>
         </div>
@@ -133,20 +103,20 @@ export default function QueueTab({
       <div className="queue-items-list">
         {jobs.map((job) => {
           const isPlaylist = !!job.isPlaylist;
-          const isDownloading = job.status === 'downloading';
+          const isDownloading = job.status === 'downloading' || job.status === 'processing';
           const isConverting = job.status === 'converting';
           const isCompleted = job.status === 'completed';
           const isError = job.status === 'error';
           const isCanceled = job.status === 'canceled';
           const progressPercent = job.progress?.percent || 0;
-          const isLogOpen = !!expandedLogs[job.jobId];
-          const isCopied = !!copiedLogs[job.jobId];
           const isPlaylistExpanded = expandedPlaylists[job.jobId] !== false; // default open so user sees songs!
 
           if (isPlaylist) {
             const activeCount = Array.isArray(job.items)
-              ? job.items.filter((it) => it.status === 'downloading' || it.status === 'converting').length
+              ? job.items.filter((it) => ACTIVE.has(it.status)).length
               : 0;
+
+            const failedCount = job.items?.filter((it) => it.status === 'error').length || 0;
 
             return (
               <div key={job.jobId} className={`queue-card playlist-card status-${job.status}`}>
@@ -191,7 +161,7 @@ export default function QueueTab({
                       </span>
                       <span className={`queue-status-badge ${job.status}`}>
                         {isDownloading && `Downloading (${job.completedCount || 0}/${job.totalItems || 0}${activeCount > 1 ? ` • ${activeCount} active` : ''})`}
-                        {isCompleted && `Completed (${job.completedCount || job.totalItems}/${job.totalItems})`}
+                        {isCompleted && `Completed (${job.completedCount}/${job.totalItems})`}
                         {isCanceled && 'Canceled'}
                         {isError && 'Failed'}
                       </span>
@@ -204,9 +174,7 @@ export default function QueueTab({
                         <span>Playlist • {job.totalItems || 0} {getItemUnit(job.preset, job.customOptions)}</span>
                       </span>
                       <span className="queue-meta-pill preset">
-                        {job.preset === 'custom' && job.customOptions?.mediaType === 'audio'
-                          ? `Audio (${job.customOptions.audioFormat?.toUpperCase()})`
-                          : job.preset}
+                        {getPresetLabel(job.preset, job.customOptions)}
                       </span>
                     </div>
 
@@ -235,13 +203,16 @@ export default function QueueTab({
                                 ) : (
                                   <>
                                     Item {(job.activeItemIndex || 0) + 1} of {job.totalItems}:{' '}
-                                    <strong>{job.progress?.currentItemTitle || job.progress?.currentSongTitle || job.items?.[job.activeItemIndex]?.title || 'Processing...'}</strong>
+                                    <strong>{job.progress?.currentItemTitle || job.items?.[job.activeItemIndex]?.title || 'Processing...'}</strong>
                                   </>
                                 )}
                               </span>
                             </>
                           )}
-                          {isCompleted && `All ${getItemUnit(job.preset, job.customOptions)} downloaded and processed successfully!`}
+                          {isCompleted && (failedCount > 0
+                            ? `${job.completedCount} saved, ${failedCount} failed. Hover a failed item to see why.`
+                            : `All ${getItemUnit(job.preset, job.customOptions)} downloaded successfully.`)}
+                          {isError && 'No item could be downloaded.'}
                           {isCanceled && 'Playlist download canceled.'}
                         </span>
                         {job.progress?.speed && isDownloading && (
@@ -302,7 +273,7 @@ export default function QueueTab({
                       <div className="playlist-tracks-table">
                         {job.items.map((item, idx) => {
                           const itemDone = item.status === 'completed';
-                          const itemActive = item.status === 'downloading' || item.status === 'converting';
+                          const itemActive = ACTIVE.has(item.status);
                           const itemError = item.status === 'error';
                           const itemQueued = item.status === 'queued';
                           const itemCanceled = item.status === 'canceled';
@@ -407,54 +378,7 @@ export default function QueueTab({
                   </div>
                 )}
 
-                {/* Console Logs Dropdown with One-Click Copy Logs Button */}
-                {job.logs && job.logs.length > 0 && (
-                  <div className="queue-logs-accordion">
-                    <div className="queue-logs-header-bar">
-                      <button
-                        type="button"
-                        className="queue-logs-toggle-btn"
-                        onClick={() => toggleLogs(job.jobId)}
-                      >
-                        <Terminal size={13} />
-                        <span>yt-dlp Engine Log ({job.logs.length} lines)</span>
-                        {isLogOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn-copy-logs"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleCopyLogs(job.jobId, job.logs);
-                        }}
-                        title="Copy all engine log output to clipboard"
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check size={12} color="#2ea043" />
-                            <span style={{ color: '#2ea043' }}>Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={12} />
-                            <span>Copy Logs</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    <Collapsible open={isLogOpen}>
-                      <div className="queue-log-terminal">
-                        {isLogOpen && job.logs.map((line, idx) => (
-                          <div key={idx} className="terminal-log-line">
-                            {line}
-                          </div>
-                        ))}
-                      </div>
-                    </Collapsible>
-                  </div>
-                )}
+                <LogPanel logs={job.logs} onShowToast={onShowToast} />
               </div>
             );
           }
@@ -469,7 +393,7 @@ export default function QueueTab({
                     <img src={job.thumbnail} alt={job.title} className="queue-thumb-img" />
                   ) : (
                     <div className="queue-thumb-fallback">
-                      {job.preset?.includes('mp3') || job.preset === 'flac' ? (
+                      {!isVideoJobOrPreset(job.preset, job.customOptions) ? (
                         <Music size={24} className="icon-accent" />
                       ) : (
                         <Film size={24} className="icon-accent" />
@@ -504,9 +428,9 @@ export default function QueueTab({
                     <span className={`queue-status-badge ${job.status}`}>
                       {isDownloading && 'Downloading'}
                       {isConverting && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <span className="queue-badge-inner">
                           <Loader2 size={11} className="spin-animation" />
-                          <span>Re-encoding</span>
+                          <span>Processing</span>
                         </span>
                       )}
                       {isCompleted && 'Completed'}
@@ -518,11 +442,7 @@ export default function QueueTab({
                   <div className="queue-meta-row">
                     <span className="queue-meta-pill">{job.author || 'Web Media'}</span>
                     <span className="queue-meta-pill preset">
-                      {job.preset === 'custom' && job.customOptions?.resolution === 'custom' && job.customOptions?.customResolution
-                        ? `Custom (${job.customOptions.customResolution})`
-                        : job.preset === 'custom' && job.customOptions?.resolution && job.customOptions.resolution !== 'best'
-                        ? `Custom (${job.customOptions.resolution}p)`
-                        : job.preset}
+                      {getPresetLabel(job.preset, job.customOptions)}
                     </span>
                     {job.outputSize > 0 && (
                       <span className="queue-meta-pill size">{formatBytes(job.outputSize)}</span>
@@ -544,7 +464,7 @@ export default function QueueTab({
                           <span className="progress-stat-percent">{progressPercent.toFixed(0)}%</span>
                           <span className="progress-stat-stage">
                             <span className="pulse-indicator-dot"></span>
-                            {job.progress?.stage || 'FFmpeg re-encoding & finalizing container...'}
+                            {job.progress?.stage || 'Finalizing with FFmpeg...'}
                           </span>
                           {job.progress?.speed && (
                             <span className="progress-stat-speed">{job.progress.speed}</span>
@@ -612,54 +532,7 @@ export default function QueueTab({
                 </div>
               </div>
 
-              {/* Console Logs Dropdown with One-Click Copy Logs Button */}
-              {job.logs && job.logs.length > 0 && (
-                <div className="queue-logs-accordion">
-                  <div className="queue-logs-header-bar">
-                    <button
-                      type="button"
-                      className="queue-logs-toggle-btn"
-                      onClick={() => toggleLogs(job.jobId)}
-                    >
-                      <Terminal size={13} />
-                      <span>yt-dlp Engine Log ({job.logs.length} lines)</span>
-                      {isLogOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn-copy-logs"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopyLogs(job.jobId, job.logs);
-                      }}
-                      title="Copy all engine log output to clipboard"
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check size={12} color="#2ea043" />
-                          <span style={{ color: '#2ea043' }}>Copied!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={12} />
-                          <span>Copy Logs</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <Collapsible open={isLogOpen}>
-                    <div className="queue-log-terminal">
-                      {isLogOpen && job.logs.map((line, idx) => (
-                        <div key={idx} className="terminal-log-line">
-                          {line}
-                        </div>
-                      ))}
-                    </div>
-                  </Collapsible>
-                </div>
-              )}
+              <LogPanel logs={job.logs} onShowToast={onShowToast} />
             </div>
           );
         })}

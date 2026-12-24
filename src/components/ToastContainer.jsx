@@ -17,9 +17,9 @@ export default function ToastContainer({ toasts, onDismiss }) {
             className={`toast-item toast-${toast.type} ${toast.exiting ? 'toast-exiting' : ''}`}
           >
             <div className="toast-icon">
-              {isSuccess && <CheckCircle2 size={18} color="#2ea043" />}
-              {isError && <AlertCircle size={18} color="#f85149" />}
-              {isWarning && <AlertTriangle size={18} color="#d29922" />}
+              {isSuccess && <CheckCircle2 size={18} color="var(--color-success)" />}
+              {isError && <AlertCircle size={18} color="var(--color-error)" />}
+              {isWarning && <AlertTriangle size={18} color="var(--color-warning)" />}
               {!isSuccess && !isError && !isWarning && <Info size={18} className="icon-accent" />}
             </div>
 

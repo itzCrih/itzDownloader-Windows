@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Sliders,
   Film,
@@ -15,6 +15,7 @@ import Select from '../components/ui/Select';
 import Checkbox from '../components/ui/Checkbox';
 import Toggle from '../components/ui/Toggle';
 import { Collapsible, CollapsibleCard } from '../components/ui/Collapsible';
+import { formatDuration, getItemUnit } from '../utils/formatters';
 
 const CONTAINER_OPTIONS = [
   { value: 'mp4', label: 'MP4', hint: 'Plays everywhere' },
@@ -90,7 +91,6 @@ const RESOLUTION_PRESETS = [
   { value: '1280x720', label: '1280×720', hint: '720p' },
   { value: '1080x1080', label: '1080×1080', hint: '1:1' },
 ];
-import { formatDuration, getItemUnit } from '../utils/formatters';
 
 export default function StudioTab({
   initialUrl = '',
@@ -99,10 +99,12 @@ export default function StudioTab({
   onShowToast,
   defaultOutputDir,
   engineStatus,
-  proxySettings,
+  proxy,
+  globalCookiesBrowser,
 }) {
   const [url, setUrl] = useState(initialUrl || '');
   const [isInspecting, setIsInspecting] = useState(false);
+  const inspectIdRef = useRef(0); // ignores results of links that were changed meanwhile
   const [mediaInfo, setMediaInfo] = useState(initialMediaInfo);
   const [inspectError, setInspectError] = useState(null);
 
@@ -110,10 +112,10 @@ export default function StudioTab({
   const [mediaType, setMediaType] = useState('video'); // 'video' | 'audio'
   const [videoContainer, setVideoContainer] = useState('mp4'); // 'mp4' | 'mkv' | 'webm'
   const [resolution, setResolution] = useState('best'); // 'best' | '2160' | '1440' | '1080' | '720' | '480' | 'custom'
-  const [customResolution, setCustomResolution] = useState('1920x1080'); // User requested: Custom resolution text input
-  const [fastReencode, setFastReencode] = useState(false); // User requested: Fast Re-encoding in MP4
-  const [noAudio, setNoAudio] = useState(false); // User requested: No Audio (Mute Video Stream)
-  const [audioFormat, setAudioFormat] = useState('mp3'); // 'mp3' | 'flac' | 'wav' | 'aac' | 'opus' | 'ogg'
+  const [customResolution, setCustomResolution] = useState('1920x1080');
+  const [fastReencode, setFastReencode] = useState(false);
+  const [noAudio, setNoAudio] = useState(false);
+  const [audioFormat, setAudioFormat] = useState('mp3'); // 'mp3' | 'flac' | 'wav' | 'm4a' | 'opus' | 'vorbis'
   const [audioBitrate, setAudioBitrate] = useState('320k'); // '320k' | '256k' | '192k' | '128k'
   const [embedThumbnail, setEmbedThumbnail] = useState(true);
   const [downloadSubtitles, setDownloadSubtitles] = useState(false);
@@ -140,6 +142,8 @@ export default function StudioTab({
 
   const handleUrlChange = (newVal) => {
     setUrl(newVal);
+    inspectIdRef.current += 1;
+    setIsInspecting(false);
     if (inspectError) setInspectError(null);
     if (mediaInfo) setMediaInfo(null);
   };
@@ -162,12 +166,15 @@ export default function StudioTab({
       return;
     }
 
+    const inspectId = ++inspectIdRef.current;
+    const isStale = () => inspectId !== inspectIdRef.current;
     setIsInspecting(true);
     try {
       const info = await window.itzDownloaderAPI.inspectUrl(clean, {
-        cookiesBrowser: cookiesBrowser === 'default' ? undefined : cookiesBrowser,
-        proxy: proxySettings?.enabled && proxySettings?.url ? proxySettings.url.trim() : null,
+        cookiesBrowser: cookiesBrowser === 'default' ? globalCookiesBrowser : cookiesBrowser,
+        proxy,
       });
+      if (isStale()) return;
       setMediaInfo(info);
       setInspectError(null);
       if (info.isAudioOnly) {
@@ -175,12 +182,13 @@ export default function StudioTab({
       }
       onShowToast(`Loaded metadata for "${info.title}"`, 'info');
     } catch (err) {
+      if (isStale()) return;
       setMediaInfo(null);
       const msg = err.message || 'Inspection failed.';
       setInspectError(msg);
       onShowToast(`Inspection failed: ${msg}`, 'error');
     } finally {
-      setIsInspecting(false);
+      if (!isStale()) setIsInspecting(false);
     }
   };
 
@@ -232,7 +240,7 @@ export default function StudioTab({
         downloadSubtitles,
         subLangs,
         embedSubtitles,
-        rateLimit: rateLimit === 'default' || rateLimit === 'unlimited' ? null : rateLimit,
+        rateLimit: rateLimit === 'default' ? null : rateLimit,
         cookiesBrowser: cookiesBrowser === 'default' ? null : cookiesBrowser,
         extraArgs,
       },
@@ -301,7 +309,7 @@ export default function StudioTab({
 
         {inspectError && (
           <div className="whitelist-blocked-banner warning">
-            <AlertTriangle size={15} color="#d29922" />
+            <AlertTriangle size={15} color="var(--color-warning)" />
             <div className="blocked-text-col">
               <strong>Could not inspect link:</strong> {inspectError}
             </div>
@@ -310,7 +318,7 @@ export default function StudioTab({
 
         {url.trim() && !platform.isAllowed && !inspectError && (
           <div className="whitelist-blocked-banner">
-            <AlertTriangle size={15} color="#f85149" />
+            <AlertTriangle size={15} color="var(--color-error)" />
             <span>Domain is not in the whitelist. Only verified platforms are supported.</span>
           </div>
         )}
@@ -558,7 +566,7 @@ export default function StudioTab({
       {/* Action Footer */}
       <div className="studio-action-bar">
         <div className="instant-action-left">
-          <span className="output-target-label">Destination Directory:</span>
+          <span className="output-target-label">Saving to:</span>
           <span className="output-target-path" title={defaultOutputDir}>
             {defaultOutputDir || 'Downloads/itzDownloader'}
           </span>

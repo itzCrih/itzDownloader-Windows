@@ -6,7 +6,7 @@ export default function BrandLogo({ onClick, size = 'default' }) {
     <div
       className="brand-logo-container"
       onClick={onClick}
-      title={onClick ? 'Reset application & return to Home' : undefined}
+      title={onClick ? 'Go to Download' : undefined}
     >
       {/* Golden rounded rectangle with interactive animated download icon */}
       <div

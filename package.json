@@ -1,17 +1,17 @@
 {
   "name": "itzdownloader-desktop",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "itzDownloader Desktop — Ultra-Fast, 100% Local Video & Audio Suite for Windows",
   "productName": "itzDownloader Desktop",
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test tests/*.test.js",
     "electron": "electron .",
     "start": "concurrently -k \"vite\" \"wait-on tcp:5173 && electron .\"",
-    "sign": "node scripts/sign-binaries.js",
-    "dist": "vite build && electron-builder --win --x64 && node scripts/sign-binaries.js",
-    "dist:portable": "vite build && electron-builder --win portable --x64 && node scripts/sign-binaries.js",
+    "dist": "vite build && node scripts/package.js",
+    "dist:portable": "vite build && node scripts/package.js portable",
     "release": "node scripts/publish-release.js"
   },
   "build": {
@@ -33,7 +33,6 @@
         "portable"
       ],
       "icon": "public/icon.ico",
-      "certificateFile": "certs/itzcrih-codesign.pfx",
       "timeStampServer": "http://timestamp.digicert.com"
     },
     "nsis": {
@@ -46,6 +45,7 @@
       "artifactName": "itzDownloader-Desktop-Setup-${version}.${ext}"
     },
     "portable": {
+      "unpackDirName": true,
       "artifactName": "itzDownloader-Desktop-${version}-Portable.${ext}"
     }
   },
@@ -65,12 +65,13 @@
   "author": "itzcrih",
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
-    "adm-zip": "^0.5.16"
+    "adm-zip": "^0.6.1"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
-    "cross-env": "^7.0.3",
     "electron": "^37.10.3",
     "electron-builder": "^25.1.8",
     "lucide-react": "^1.16.0",

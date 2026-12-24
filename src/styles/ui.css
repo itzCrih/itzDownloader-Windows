@@ -1,5 +1,5 @@
 /* ==========================================================================
-   itzDownloader v1.3.0 — UI primitives, accent themes, motion & density
+   itzDownloader — UI primitives, accent themes, motion & density
    ========================================================================== */
 
 :root {
@@ -75,7 +75,8 @@
 :root[data-density='compact'] .tab-pane-container { gap: 14px; }
 :root[data-density='compact'] .content-viewport { padding: 16px 22px; }
 :root[data-density='compact'] .studio-card,
-:root[data-density='compact'] .settings-card { --card-gap: 12px; padding: 13px 16px; }
+:root[data-density='compact'] .settings-card { --card-gap: 12px; --card-pad-y: 13px; --card-pad-x: 16px; padding: 13px 16px; }
+:root[data-density='compact'] .ui-collapsible-card { --card-gap: 0px; }
 :root[data-density='compact'] .setting-row { padding: 9px 0; }
 :root[data-density='compact'] .instant-hero-title { font-size: 26px; }
 
@@ -437,9 +438,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  width: calc(100% + 40px);
-  margin: -18px -20px;
-  padding: 18px 20px;
+  width: calc(100% + var(--card-pad-x, 20px) * 2);
+  margin: calc(var(--card-pad-y, 18px) * -1) calc(var(--card-pad-x, 20px) * -1);
+  padding: var(--card-pad-y, 18px) var(--card-pad-x, 20px);
   background: none;
   border: none;
   border-radius: var(--radius-lg);
@@ -503,7 +504,8 @@
   color: var(--text-muted);
   transition: transform var(--dur-slow) var(--ease-out);
 }
-.playlist-preview-toggle-btn.is-open .ui-collapsible-chevron-icon { transform: rotate(180deg); color: var(--gold-primary); }
+.playlist-preview-toggle-btn.is-open .ui-collapsible-chevron-icon,
+.ui-collapsible-chevron-icon.is-open { transform: rotate(180deg); color: var(--gold-primary); }
 
 .count-pill {
   display: inline-flex;
@@ -651,7 +653,7 @@
   border-radius: 999px;
   border: 2px solid transparent;
   background: var(--swatch);
-  color: #07090e;
+  color: var(--accent-contrast);
   display: inline-flex;
   align-items: center;
   justify-content: center;

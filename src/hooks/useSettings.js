@@ -97,15 +97,11 @@ export default function useSettings() {
     setSettings((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
   }, []);
 
-  const updateSettings = useCallback((patch) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
-  }, []);
-
   const resetSettings = useCallback(() => {
     setSettings((prev) => ({ ...DEFAULT_SETTINGS, outputDir: prev.outputDir }));
   }, []);
 
-  return { settings, updateSetting, updateSettings, resetSettings };
+  return { settings, updateSetting, resetSettings };
 }
 
 /** Options forwarded to the main process with every job. */

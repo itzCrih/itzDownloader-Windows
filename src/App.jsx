@@ -38,9 +38,9 @@ export default function App() {
   const [engineInstallingState, setEngineInstallingState] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [toasts, setToasts] = useState([]);
-  const [appVersion, setAppVersion] = useState('1.4.0');
+  const [appVersion, setAppVersion] = useState('');
 
-  const { settings, updateSetting, updateSettings, resetSettings } = useSettings();
+  const { settings, updateSetting, resetSettings } = useSettings();
   const defaultOutputDir = settings.outputDir || systemOutputDir;
 
   const [updateState, setUpdateState] = useState({
@@ -120,6 +120,25 @@ export default function App() {
     setTimeout(() => pumpPlaylistQueueRef.current?.(playlistJobId), 80);
   };
 
+  const announcePlaylistEnd = (playlistJob, items) => {
+    const failed = items.filter((it) => it.status === 'error').length;
+    const completed = items.filter((it) => it.status === 'completed').length;
+    if (completed + failed === 0) return; // every item was canceled by the user
+    const summary = failed > 0 ? `${completed} of ${items.length} downloaded, ${failed} failed` : playlistJob.title;
+    notifyFinished('Playlist finished', summary, items.find((it) => it.outputPath)?.outputPath);
+    showToast(
+      failed > 0 ? `Playlist finished with errors: ${summary}.` : `Playlist finished: "${playlistJob.title}"`,
+      completed === 0 && failed > 0 ? 'error' : failed > 0 ? 'warning' : 'success'
+    );
+    if (failed === 0) scheduleAutoClear(playlistJob.jobId);
+  };
+
+  /** Final status of a playlist: it only counts as failed when nothing was saved. */
+  const playlistEndStatus = (items) => {
+    if (items.some((it) => it.status === 'completed')) return 'completed';
+    return items.some((it) => it.status === 'error') ? 'error' : 'canceled';
+  };
+
   /** Mark a playlist item as finished (completed/error/canceled) and keep the queue moving. */
   const finalizePlaylistItem = (playlistJob, itemIdx, patch) => {
     const updatedItems = [...playlistJob.items];
@@ -130,7 +149,7 @@ export default function App() {
 
     const updatedPlaylistJob = {
       ...playlistJob,
-      status: wasCanceled ? 'canceled' : done ? 'completed' : 'downloading',
+      status: wasCanceled ? 'canceled' : done ? playlistEndStatus(updatedItems) : 'downloading',
       completedCount,
       items: updatedItems,
       progress: done
@@ -141,9 +160,7 @@ export default function App() {
 
     if (wasCanceled) return true;
     if (done) {
-      notifyFinished('Playlist finished', playlistJob.title, updatedItems.find((it) => it.outputPath)?.outputPath);
-      showToast(`Playlist finished: "${playlistJob.title}"`, 'success');
-      scheduleAutoClear(playlistJob.jobId);
+      announcePlaylistEnd(playlistJob, updatedItems);
     } else {
       schedulePump(playlistJob.jobId);
     }
@@ -153,7 +170,7 @@ export default function App() {
   const pumpPlaylistQueue = (playlistJobId) => {
     const currentJobs = jobsRef.current;
     const playlistJob = currentJobs.find((j) => j.jobId === playlistJobId && Array.isArray(j.items));
-    if (!playlistJob || playlistJob.status === 'canceled' || playlistJob.status === 'completed') return;
+    if (!playlistJob || FINAL_STATUSES.has(playlistJob.status)) return;
 
     const activeCount = playlistJob.items.filter((it) => isActive(it.status)).length;
     const availableSlots = getEffectiveConcurrency() - activeCount;
@@ -164,18 +181,7 @@ export default function App() {
       if (playlistJob.items[i].status === 'queued') queuedIndices.push(i);
     }
 
-    if (queuedIndices.length === 0) {
-      if (activeCount === 0 && allItemsDone(playlistJob.items)) {
-        const completedCount = playlistJob.items.filter((it) => it.status === 'completed').length;
-        commitJobs(currentJobs.map((j) => (j.jobId === playlistJobId
-          ? { ...j, status: 'completed', completedCount, progress: { percent: 100, speed: null, eta: null } }
-          : j)));
-        notifyFinished('Playlist finished', playlistJob.title, playlistJob.items.find((it) => it.outputPath)?.outputPath);
-        showToast(`Playlist finished: "${playlistJob.title}"`, 'success');
-        scheduleAutoClear(playlistJobId);
-      }
-      return;
-    }
+    if (queuedIndices.length === 0) return;
 
     const updatedItems = [...playlistJob.items];
     queuedIndices.forEach((idx) => {
@@ -264,7 +270,6 @@ export default function App() {
             progress: {
               ...data,
               percent: parseFloat(overallPercent.toFixed(1)),
-              currentSongTitle: updatedItems[itemIdx].title,
               currentItemTitle: updatedItems[itemIdx].title,
             },
             items: updatedItems,
@@ -297,8 +302,7 @@ export default function App() {
     },
 
     onCanceled: (data) => {
-      const playlistJob = findPlaylistForSubJob(data.jobId);
-      if (playlistJob) return; // playlist items are updated by their cancel handlers
+      if (findPlaylistForSubJob(data.jobId)) return; // playlist items are updated by their cancel handlers
       commitJobs(jobsRef.current.filter((j) => j.jobId !== data.jobId));
       showToast('Download canceled and partial files cleaned.', 'info');
     },
@@ -309,7 +313,7 @@ export default function App() {
         const itemIdx = playlistJob.items.findIndex((it) => it.subJobId === data.jobId);
         if (FINAL_STATUSES.has(playlistJob.items[itemIdx].status)) return;
         const done = finalizePlaylistItem(playlistJob, itemIdx, { status: 'error', error: data.error });
-        showToast(done ? `Download error: ${data.error}` : `Skipped item with error: ${data.error}`, done ? 'error' : 'warning');
+        if (!done) showToast(`Skipped item with error: ${data.error}`, 'warning');
         return;
       }
       commitJobs(jobsRef.current.map((j) => (j.jobId === data.jobId ? { ...j, status: 'error', error: data.error } : j)));
@@ -365,10 +369,9 @@ export default function App() {
           setEngineInstallingState(data);
         } else {
           setEngineInstallingState(null);
-          if (data.status) {
-            setEngineStatus(data.status);
-            showToast('Engines ready: yt-dlp & FFmpeg verified!', 'success');
-          }
+          if (data.status) setEngineStatus(data.status);
+          if (data.error) showToast(`Engine setup failed: ${data.error} You can retry from Settings.`, 'error');
+          else showToast('Engines ready: yt-dlp & FFmpeg verified!', 'success');
         }
       }),
       bridge.onUpdateStatus((data) => {
@@ -549,11 +552,15 @@ export default function App() {
   );
 
   const handleDownloadFfmpeg = () => runEngineInstall(
-    'ffmpeg', 'Configuring FFmpeg & Encoders...', 'Checking itzCut installation or downloading static build...',
+    'ffmpeg', 'Configuring FFmpeg & Encoders...', 'Fetching the latest FFmpeg build from GitHub...',
     (b) => b.downloadFfmpeg(), 'FFmpeg'
   );
 
-  const handleUpdateYtDlp = async () => api()?.updateYtDlp();
+  const handleUpdateYtDlp = async () => {
+    const status = await api().updateYtDlp();
+    setEngineStatus(status);
+    return status.ytDlpVersion;
+  };
   const handleCheckForUpdates = () => api()?.checkForUpdates();
   const handleInstallUpdate = () => api()?.quitAndInstallUpdate();
 
@@ -591,7 +598,8 @@ export default function App() {
                 onNavigateToQueue={() => setActiveTab('queue')}
                 activeJobs={jobs}
                 engineStatus={engineStatus}
-                proxySettings={{ enabled: settings.proxyEnabled, url: settings.proxyUrl }}
+                proxy={getEffectiveProxy()}
+                cookiesBrowser={settings.cookiesBrowser}
               />
             )}
 
@@ -603,8 +611,7 @@ export default function App() {
                 onShowToast={showToast}
                 defaultOutputDir={defaultOutputDir}
                 engineStatus={engineStatus}
-                proxySettings={{ enabled: settings.proxyEnabled, url: settings.proxyUrl }}
-                globalRateLimit={settings.rateLimit}
+                proxy={getEffectiveProxy()}
                 globalCookiesBrowser={settings.cookiesBrowser}
               />
             )}
@@ -624,7 +631,6 @@ export default function App() {
               <SettingsTab
                 settings={settings}
                 onUpdateSetting={updateSetting}
-                onUpdateSettings={updateSettings}
                 onResetSettings={handleResetSettings}
                 engineStatus={engineStatus}
                 defaultOutputDir={defaultOutputDir}
@@ -664,7 +670,7 @@ export default function App() {
           </div>
 
           <div>
-            <span style={{ fontFamily: 'var(--font-mono)' }}>itzDownloader Desktop v{appVersion}</span>
+            <span style={{ fontFamily: 'var(--font-mono)' }}>itzDownloader Desktop{appVersion && ` v${appVersion}`}</span>
           </div>
         </footer>
       </div>

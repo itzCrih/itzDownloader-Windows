@@ -25,7 +25,7 @@ export default class ErrorBoundary extends React.Component {
         <div className="error-boundary-screen">
           <div className="error-card">
             <div className="error-icon-box">
-              <AlertTriangle size={32} color="#f85149" />
+              <AlertTriangle size={32} color="var(--color-error)" />
             </div>
             <h2>Something went wrong</h2>
             <p className="error-details">

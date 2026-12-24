@@ -114,10 +114,11 @@ export function isPlaylistUrl(url = '') {
 
     // Spotify
     if (host === 'spotify.com' || host.endsWith('.spotify.com')) {
-      if (pathname.startsWith('/playlist/')) {
+      const spotifyPath = pathname.replace(/^\/intl-[a-z-]+/, '');
+      if (spotifyPath.startsWith('/playlist/')) {
         return { isPlaylist: true, isAlbum: false, isVideoAndPlaylist: false, platform: 'spotify' };
       }
-      if (pathname.startsWith('/album/')) {
+      if (spotifyPath.startsWith('/album/')) {
         return { isPlaylist: true, isAlbum: true, isVideoAndPlaylist: false, platform: 'spotify' };
       }
     }
@@ -185,7 +186,7 @@ export function detectPlatform(url = '') {
     return {
       id: 'youtube',
       name: displayName,
-      color: '#FF0000',
+      color: '#ff4d4d',
       badgeBg: 'rgba(255, 0, 0, 0.12)',
       badgeBorder: 'rgba(255, 0, 0, 0.35)',
       isAllowed: true,
@@ -468,10 +469,11 @@ export function validateMediaUrl(targetUrl = '') {
 
   // 5. Spotify validation
   if (host === 'spotify.com' || host.endsWith('.spotify.com')) {
-    const isTrack = pathname.startsWith('/track/');
-    const isAlbum = pathname.startsWith('/album/');
-    const isPlaylist = pathname.startsWith('/playlist/');
-    const isEpisode = pathname.startsWith('/episode/');
+    const spotifyPath = pathname.replace(/^\/intl-[a-z-]+/, '');
+    const isTrack = spotifyPath.startsWith('/track/');
+    const isAlbum = spotifyPath.startsWith('/album/');
+    const isPlaylist = spotifyPath.startsWith('/playlist/');
+    const isEpisode = spotifyPath.startsWith('/episode/');
     if (!isTrack && !isAlbum && !isPlaylist && !isEpisode) {
       return {
         isValid: false,
